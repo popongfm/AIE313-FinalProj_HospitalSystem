@@ -20,7 +20,7 @@ Status legend: **mock** = verified automatically against a mocked Supabase clien
 | C5 | Create, edit, delete a patient with no dependants | Row added, changed, removed | | todo |
 | V1 | Open each of the 10 views | Table (or "ไม่พบข้อมูล" when empty) | v_top_diagnosis / v_feedback_summary checked | mock PASS (2/9) |
 | D1 | Open Dashboard as admin / doctor / nurse / pharmacist | admin 5 charts D1–D5; doctor D1 D4; nurse D4 D1; pharmacist D5 D3 | admin 5, nurse D4 D1 (D4 failing does not block D1), pharmacist D5 D3 | mock PASS (admin, nurse, pharmacist) |
-| S1 | Call `/rest/v1/patient` with the anon key, no session | HTTP 401 / permission denied, no rows | RLS tested in `db/tests/70_rls.sql` | DB PASS, HTTP todo |
+| S1 | Call `/rest/v1/patient` with the anon key, no session | HTTP 401 / permission denied, no rows | `curl` on the deployed project: HTTP 401, PostgREST error 42501 "permission denied for table patient", no rows (RLS also tested in `db/tests/70_rls.sql`) | DB PASS, live PASS (2026-12-08) |
 | S2 | Signed in as a staff sign-up whose e-mail is not in `staff` (not linked), open each of the 10 views | Every view returns 0 rows (no HN, names or allergies) | staff99@hospital.example (deployed): all 10 views "ไม่พบข้อมูล" | DB PASS, live PASS (2026-11-11) |
 | S3 | Signed in as an unapproved account, ask any Chat question | HTTP 403, message "บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน กรุณาติดต่อผู้ดูแลระบบ" | HTTP 403, "บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน กรุณาติดต่อผู้ดูแลระบบ" (deployed) | live PASS (2026-11-11) |
 | S4 | Admin adds a `staff` row with that account's e-mail, user signs in again | Account linked by trigger `staff_link_waiting_account`; notice disappears; tables, views and Chat work | INSERT staff row with staff99@… in SQL editor → linked at once; after re-login data, views and Chat work | DB PASS, live PASS (2026-11-11) |
@@ -28,7 +28,7 @@ Status legend: **mock** = verified automatically against a mocked Supabase clien
 | R2 | Sign up as ผู้ป่วย with the national ID + birth date of an existing record | Linked to the existing record (same HN), no new row | Linked to existing record HN0002 (สมหญิง ทองดี), no new row (deployed) | DB PASS, live PASS (2026-11-11) |
 | R3 | Sign up as ผู้ป่วย with a national ID that already has an account, or a wrong birth date | Sign-up refused, no account created; Thai message about the national ID | Duplicate national ID refused with Thai message (deployed) | DB PASS, mock PASS, live PASS (2026-11-11) |
 | R4 | Sign up as เจ้าหน้าที่ with `staff3@hospital.example` (seed) | Linked to that staff row, role doctor; sign up with an unknown e-mail: waits, sees nothing | Signed up as staff3@hospital.example → linked as doctor at once (deployed) | DB PASS, live PASS (2026-11-11) |
-| R5 | Nurse tries to set its own `staff.role = 'admin'` or change a doctor's e-mail | Refused ("ไม่มีสิทธิ์") | `db/tests/70_rls.sql` | DB PASS, todo |
+| R5 | Nurse tries to set its own `staff.role = 'admin'` or change a doctor's e-mail | Refused ("ไม่มีสิทธิ์") | `db/tests/70_rls.sql`; not run on the deployed app (no nurse account) | DB PASS, live: not tested |
 | P1 | Patient account (`patient.user_id` linked): open "ข้อมูล" | Title "ข้อมูลของฉัน"; only 4 tables (patient, booking, visit, prescription), each showing only the patient's own rows | Own rows only (`db/tests/70_rls.sql`, e2e A) | mock PASS, DB PASS, todo |
 | P2 | Patient: "+ จองคิว", choose a doctor, date, time | Booking created with the next queue number, status pending; a past date is refused | | mock PASS, DB PASS, todo |
 | P3 | Patient: "ยกเลิกคิว" on a pending booking | Status becomes cancelled; changing time or deleting is refused | | DB PASS, todo |
@@ -41,7 +41,7 @@ Status legend: **mock** = verified automatically against a mocked Supabase clien
 
 คอลัมน์ "SQL / Tool" คือ SQL ที่ระบบคาดว่า LLM จะสร้าง ซึ่งผ่าน `sqlGuard` และรันจริงด้วย `run_readonly_query` (role `chat_reader`) บนฐานข้อมูลข้อมูลจำลอง — สร้างตารางนี้ใหม่ได้ด้วย
 `cd supabase/functions/chat && deno run --allow-run --allow-env cases.ts <db>`
-**ยังต้องทำบนระบบจริง:** ถามคำถามเดียวกันผ่านหน้า Chat ด้วย LLM จริง แล้วบันทึกว่า SQL ที่ LLM สร้างตรงกับที่คาดหวังหรือไม่ (todo)
+**ผลบนระบบจริง:** วิธี B (Text-to-SQL) เป็นตัวสำรอง เว็บที่ deploy ใช้วิธี C (`chat-mcp`) จึงไม่ได้ถามตารางนี้ด้วย LLM จริงบนระบบ deploy ทดสอบเฉพาะ guard ของข้อ 13, 15 และการอ่านตารางตรงผ่าน RPC ข้อ 16 กับฐานข้อมูลจริง (ผลตรงตามตาราง) — ดูผล LLM จริงของวิธี C ในหัวข้อถัดไป
 
 | # | คำถาม | SQL / Tool ที่ถูกเรียก | ผลที่คาดหวัง | ผลจริง | ถูก/ผิด |
 |---|---|---|---|---|---|
@@ -68,7 +68,7 @@ Status legend: **mock** = verified automatically against a mocked Supabase clien
 Tool ที่เปิดให้ LLM: `list_views`, `query_view`, `aggregate_view` — รับพารามิเตอร์แบบมีโครงสร้าง ไม่ใช่ SQL ดิบ ชื่อ view/คอลัมน์ต้องอยู่ใน catalog ของ 10 views และ SQL ที่ประกอบขึ้นยังผ่าน `sqlGuard` อีกชั้น
 
 ตารางด้านล่างคือ tool call ที่คาดว่า LLM จะเลือก (สคริปต์) → MCP server → ฐานข้อมูลจริง สร้างใหม่ด้วย `cd supabase/functions/chat-mcp && deno run --allow-run --allow-env cases.ts <db>`
-**ยังต้องทำบนระบบจริง:** ถามคำถามเดียวกันด้วย LLM จริงและบันทึกว่า tool ที่ LLM เลือกตรงกับที่คาดหวังหรือไม่ (todo)
+**ผลบนระบบจริง (2026-11-17):** ถาม 11 คำถามผ่านหน้า Chat บนระบบที่ deploy ด้วย LLM จริง (Groq `openai/gpt-oss-120b`) บัญชีผู้ดูแลระบบ: ถูก 9 จาก 11 — ผิด 2 ข้อ คือ "ใบสั่งยาที่รอเภสัชกรตรวจสอบมีรายการไหนบ้าง" ได้ error 429 (เกินเพดาน 8,000 โทเคนต่อนาที) และ "แพทย์คนไหนมีคิวจองมากที่สุด" LLM เลือก `v_booking_queue_today` แทน `v_doctor_workload` · การนัดหมายผ่าน AI (A1–A7) ผ่านทั้งหมดบนระบบจริง (2026-11-11) · บันทึกการถามทั้งหมดอยู่ในตาราง `chat_logs`
 
 | # | คำถาม | MCP Tool / SQL ที่ถูกเรียก | ผลที่คาดหวัง | ผลจริง | ถูก/ผิด |
 |---|---|---|---|---|---|
